@@ -23,19 +23,25 @@ import { WebIFC } from "./modelLoader.js";
 
 const EMPTY_VALUE_LABEL = "(empty)";
 
-export function buildPropertyIndex(api, modelID, elementIDs) {
+/**
+ * elementIDs arrive OFFSET (mesh keys); idOffset converts back to the raw
+ * express IDs web-ifc knows. All returned maps are keyed by offset IDs so
+ * multiple models merge without collisions.
+ */
+export function buildPropertyIndex(api, modelID, elementIDs, idOffset = 0) {
   const elements = new Map();
   const globalIdToExpress = new Map();
 
   for (const id of elementIDs) {
-    const line = api.GetLine(modelID, id);
+    const raw = id - idOffset;
+    const line = api.GetLine(modelID, raw);
     const globalId = line.GlobalId?.value ?? null;
     const el = {
       expressID: id,
       globalId,
       name: line.Name?.value ?? null,
       objectType: line.ObjectType?.value ?? null,
-      ifcClass: api.GetNameFromTypeCode(api.GetLineType(modelID, id)),
+      ifcClass: api.GetNameFromTypeCode(api.GetLineType(modelID, raw)),
       psets: new Map(),
     };
     elements.set(id, el);
@@ -58,7 +64,7 @@ export function buildPropertyIndex(api, modelID, elementIDs) {
     if (!parsed.name) continue;
 
     for (const ref of rel.RelatedObjects ?? []) {
-      const el = elements.get(ref.value);
+      const el = elements.get(ref.value + idOffset);
       if (!el) continue; // element without geometry — not shown in the viewer
       let propMap = el.psets.get(parsed.name);
       if (!propMap) {

@@ -2,3 +2,6 @@ test/node_modules/
 test/test-results/
 test/playwright-report/
 fable_prompt.txt
+# project data — never push to the public repo
+overlay/
+claude_selection.json

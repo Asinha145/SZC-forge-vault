@@ -23,14 +23,24 @@ export async function initIfcApi() {
 }
 
 export function openModel(api, buffer) {
-  return api.OpenModel(buffer, { COORDINATE_TO_ORIGIN: true });
+  // COORDINATE_TO_ORIGIN would recentre EVERY model on its own origin, which
+  // misaligns multiple models of the same site. Instead all models load in
+  // raw world coordinates and buildMeshes subtracts one shared coordinate
+  // offset (captured from the first vertex ever seen), preserving relative
+  // placement and float32 precision at the same time.
+  return api.OpenModel(buffer, { COORDINATE_TO_ORIGIN: false });
 }
 
 /**
  * Builds one THREE.Mesh per element that has geometry.
- * Returns { meshes: Map<expressID, THREE.Mesh>, bbox: THREE.Box3 }.
+ * Returns { meshes: Map<expressID + idOffset, THREE.Mesh>, bbox: THREE.Box3 }.
+ *
+ * idOffset namespaces express IDs so several models coexist in one scene
+ * (mesh keys and userData.expressID are offset; raw IDs stay inside web-ifc).
+ * coordState = { offset: Vector3|null } is shared across all loads of a scene:
+ * the first vertex of the first model pins it, every model subtracts it.
  */
-export function buildMeshes(api, modelID, materials) {
+export function buildMeshes(api, modelID, materials, idOffset = 0, coordState = { offset: null }) {
   const meshes = new Map();
   const bbox = new THREE.Box3();
   const tmpMatrix = new THREE.Matrix4();
@@ -71,15 +81,15 @@ export function buildMeshes(api, modelID, materials) {
 
     if (!parts.length) return;
 
-    const geometry = mergeParts(parts);
+    const geometry = mergeParts(parts, coordState);
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
 
     const mesh = new THREE.Mesh(geometry, transparent ? materials.baseTransparent : materials.baseOpaque);
-    mesh.userData.expressID = flatMesh.expressID;
+    mesh.userData.expressID = flatMesh.expressID + idOffset;
     mesh.userData.baseMaterial = mesh.material;
-    mesh.matrixAutoUpdate = false; // geometry is baked in world coordinates
-    meshes.set(flatMesh.expressID, mesh);
+    mesh.matrixAutoUpdate = false; // geometry is baked in (offset) world coordinates
+    meshes.set(flatMesh.expressID + idOffset, mesh);
     bbox.union(geometry.boundingBox);
   });
 
@@ -87,7 +97,7 @@ export function buildMeshes(api, modelID, materials) {
 }
 
 /** Concatenates transformed parts into a single indexed BufferGeometry. */
-function mergeParts(parts) {
+function mergeParts(parts, coordState) {
   let vTotal = 0, iTotal = 0;
   for (const p of parts) { vTotal += p.positions.length / 3; iTotal += p.indices.length; }
 
@@ -106,7 +116,19 @@ function mergeParts(parts) {
     normalMatrix.getNormalMatrix(p.matrix);
     for (let v = 0; v < n; v++) {
       pos.fromArray(p.positions, v * 3).applyMatrix4(p.matrix);
+      // web-ifc streams geometry Y-up (three.js convention): (x, z, -y).
+      // Convert back to IFC Z-up world coordinates so the scene matches the
+      // site frame the cameras (up = +Z) and all exported data assume.
+      pos.set(pos.x, -pos.z, pos.y);
+      // pin the shared scene origin to the first world-space vertex ever seen
+      // (rounded to 1 m), then shift everything by it — f64 math here, so the
+      // f32 buffers only ever hold small local coordinates
+      if (coordState.offset === null) {
+        coordState.offset = new THREE.Vector3(Math.round(pos.x), Math.round(pos.y), Math.round(pos.z));
+      }
+      pos.sub(coordState.offset);
       nrm.fromArray(p.normals, v * 3).applyMatrix3(normalMatrix).normalize();
+      nrm.set(nrm.x, -nrm.z, nrm.y);
       const o = (vOff + v) * 3;
       positions[o] = pos.x; positions[o + 1] = pos.y; positions[o + 2] = pos.z;
       normals[o] = nrm.x; normals[o + 1] = nrm.y; normals[o + 2] = nrm.z;
