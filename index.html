@@ -14,8 +14,10 @@
   <header id="toolbar">
     <div class="tb-group" id="tb-file">
       <span id="brand">SZC Forge Vault</span>
-      <label id="open-label" class="btn" for="file-input" title="Open an IFC file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>Open IFC…</label>
-      <input type="file" id="file-input" accept=".ifc" hidden>
+      <label id="open-label" class="btn" for="file-input" title="Open one or more IFC files (replaces the current scene; Ctrl+click to pick several)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>Open IFC…</label>
+      <input type="file" id="file-input" accept=".ifc" multiple hidden>
+      <label class="btn" for="file-input-add" title="Add IFC file(s) into the current scene — e.g. the next lift's model; models of the same site stay aligned">+ Add</label>
+      <input type="file" id="file-input-add" accept=".ifc" multiple hidden>
     </div>
     <div class="tb-group" id="tb-visibility" title="Visibility (operates on current selection)">
       <button class="btn" id="btn-hide" disabled>Hide</button>
@@ -32,6 +34,46 @@
       <button class="btn" id="btn-view-back" disabled>Back</button>
       <button class="btn" id="btn-view-iso" disabled>Isometric</button>
       <button class="btn" id="btn-projection" disabled title="Toggle perspective / orthographic">Perspective</button>
+    </div>
+    <div class="tb-group" id="tb-measure">
+      <button class="btn" id="btn-measure" disabled title="Measure distance between two points on the model (Esc clears the current measurement)">Measure</button>
+    </div>
+    <div class="tb-group" id="tb-clip" title="Section/clip planes">
+      <span class="tb-label">Clip</span>
+      <div class="clip-axis">
+        <button class="btn" id="btn-clip-x" disabled title="Clip along X">X</button>
+        <input type="range" id="clip-slider-x" hidden title="X clip position">
+        <button class="btn btn-icon" id="btn-clip-x-flip" hidden title="Flip clip direction">⇄</button>
+      </div>
+      <div class="clip-axis">
+        <button class="btn" id="btn-clip-y" disabled title="Clip along Y">Y</button>
+        <input type="range" id="clip-slider-y" hidden title="Y clip position">
+        <button class="btn btn-icon" id="btn-clip-y-flip" hidden title="Flip clip direction">⇄</button>
+      </div>
+      <div class="clip-axis">
+        <button class="btn" id="btn-clip-z" disabled title="Clip along Z">Z</button>
+        <input type="range" id="clip-slider-z" hidden title="Z clip position">
+        <button class="btn btn-icon" id="btn-clip-z-flip" hidden title="Flip clip direction">⇄</button>
+      </div>
+    </div>
+    <div class="tb-group" id="tb-cage" hidden>
+      <select id="cage-mode" class="btn" title="Cage Studio colour mode">
+        <option value="default">Model colours</option>
+        <option value="cur">Current UAL</option>
+        <option value="prop">Proposed cage (V1)</option>
+        <option value="prop2">New Proposed Cage (V2, per-UAL free-form)</option>
+        <option value="prop3">New Proposed Cage (V3, UAL-free geometric)</option>
+        <option value="prop4">New Proposed UAL V1 (portfolio, all buildings)</option>
+        <option value="ewns4">EW/NS (portfolio, all buildings)</option>
+        <option value="flag">Joint flags (V1)</option>
+        <option value="flag2">Joint flags (V2)</option>
+        <option value="flag3">Joint flags (V3)</option>
+        <option value="main3">Main Bar (V3)</option>
+        <option value="lvl3">Level (V3)</option>
+        <option value="sub">Mesh / Links</option>
+        <option value="reclass">Reclassification (Assumption 1 → Rule-Checked)</option>
+      </select>
+      <button class="btn" id="btn-share-claude" title="Write the current visible selection to claude_selection.json so Claude can see it">Share with Claude</button>
     </div>
     <div class="tb-group tb-right">
       <button class="btn btn-primary" id="btn-export" disabled title="Export IFC with SZC-ARMF property sets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export</button>
@@ -51,6 +93,12 @@
         <span id="filter-status"></span>
         <button class="btn" id="btn-clear-filter">Clear</button>
       </div>
+      <div id="cage-legend" hidden>
+        <h2>Cage Studio</h2>
+        <p id="cage-legend-info" class="hint"></p>
+        <pre id="cage-selection-info"></pre>
+        <ul id="cage-legend-list"></ul>
+      </div>
     </aside>
 
     <section id="viewport-wrap">
@@ -62,6 +110,7 @@
         </div>
       </div>
       <div id="marquee" hidden></div>
+      <div id="measure-label" hidden></div>
       <div id="loading" hidden><div class="spinner"></div><span id="loading-text">Loading…</span></div>
     </section>
 

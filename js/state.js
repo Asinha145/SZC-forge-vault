@@ -5,16 +5,19 @@
  *
  * Events dispatched (on the instance, an EventTarget) — listeners read the
  * current state directly off the instance, events carry no payload:
- *   "model-loaded", "model-cleared", "selection-changed", "visibility-changed"
+ *   "model-loaded", "model-cleared", "selection-changed", "visibility-changed",
+ *   "mode-changed"
  */
 export class AppState extends EventTarget {
   constructor() {
     super();
+    this.mode = "select";     // "select" | "measure" — gates viewport click handling
     this.api = null;          // web-ifc IfcAPI instance
-    this.modelID = -1;
-    this.filename = null;     // original file name (persistence + export key)
-    this.originalBuffer = null; // pristine Uint8Array of the loaded file
-    this.elements = new Map();  // expressID -> element info (see propertyIndex)
+    this.models = [];         // [{ modelID, filename, originalBuffer }] in load order
+    this.modelID = -1;        // first model's ID (single-model consumers: export)
+    this.filename = null;     // FIRST model's file name (persistence + export key)
+    this.originalBuffer = null; // pristine Uint8Array of the FIRST loaded file
+    this.elements = new Map();  // expressID (offset) -> element info, merged over models
     this.globalIdToExpress = new Map();
     this.filterIndex = new Map(); // psetName -> propName -> valueStr -> Set<expressID>
     this.selection = new Set();   // expressIDs
@@ -22,12 +25,22 @@ export class AppState extends EventTarget {
     this.lastSelected = null;     // expressID whose properties are displayed
   }
 
-  get hasModel() { return this.modelID !== -1; }
+  get hasModel() { return this.models.length > 0; }
+
+  /** Switches the viewport interaction mode ("select" | "measure"). Tools
+      that take over click handling (e.g. the measure tool) set this so
+      picking.js's normal click-to-select is suspended while they're active. */
+  setMode(mode) {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.dispatchEvent(new Event("mode-changed"));
+  }
 
   clearModel() {
-    if (this.hasModel) {
-      try { this.api.CloseModel(this.modelID); } catch { /* already closed */ }
+    for (const m of this.models) {
+      try { this.api.CloseModel(m.modelID); } catch { /* already closed */ }
     }
+    this.models = [];
     this.modelID = -1;
     this.filename = null;
     this.originalBuffer = null;
@@ -40,13 +53,29 @@ export class AppState extends EventTarget {
     this.dispatchEvent(new Event("model-cleared"));
   }
 
-  setModel({ modelID, filename, originalBuffer, elements, globalIdToExpress, filterIndex }) {
-    this.modelID = modelID;
-    this.filename = filename;
-    this.originalBuffer = originalBuffer;
-    this.elements = elements;
-    this.globalIdToExpress = globalIdToExpress;
-    this.filterIndex = filterIndex;
+  /** Appends one loaded model; index maps arrive pre-offset and are merged. */
+  addModel({ modelID, filename, originalBuffer, elements, globalIdToExpress, filterIndex }) {
+    this.models.push({ modelID, filename, originalBuffer });
+    if (this.models.length === 1) {
+      this.modelID = modelID;
+      this.filename = filename;
+      this.originalBuffer = originalBuffer;
+    }
+    for (const [k, v] of elements) this.elements.set(k, v);
+    for (const [k, v] of globalIdToExpress) this.globalIdToExpress.set(k, v);
+    for (const [pset, props] of filterIndex) {
+      let propIndex = this.filterIndex.get(pset);
+      if (!propIndex) { propIndex = new Map(); this.filterIndex.set(pset, propIndex); }
+      for (const [prop, values] of props) {
+        let valueIndex = propIndex.get(prop);
+        if (!valueIndex) { valueIndex = new Map(); propIndex.set(prop, valueIndex); }
+        for (const [value, ids] of values) {
+          let set = valueIndex.get(value);
+          if (!set) { set = new Set(); valueIndex.set(value, set); }
+          for (const id of ids) set.add(id);
+        }
+      }
+    }
     this.dispatchEvent(new Event("model-loaded"));
   }
 

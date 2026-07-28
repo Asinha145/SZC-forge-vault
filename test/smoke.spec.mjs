@@ -4,9 +4,13 @@
  * Covers, in one end-to-end flow against the fixture IFC:
  *   - file loads, element count > 0, no console errors
  *   - Pset dropdown populated; pset+property+value selection filters elements
+ *   - Hide / Hide Unselected / Unhide Selected / Unhide All
+ *   - measure tool: two clicks report a distance, mode-gating leaves
+ *     selection untouched, Escape clears without exiting the tool
+ *   - clip planes: toggling an axis clips renderer.clippingPlanes, and both
+ *     raycasting (pick/pickPoint) and marquee selection respect it
  *   - click select / ctrl+click deselect on the canvas
  *   - shift+drag box select
- *   - Hide / Hide Unselected / Unhide Selected / Unhide All
  *   - projection toggle + standard view buttons
  *   - SZC-ARMF rows persist across a page reload (localStorage)
  *   - Export downloads valid STEP text that re-parses with web-ifc and has
@@ -130,6 +134,133 @@ test("end-to-end smoke", async ({ page }) => {
 
     await page.click("#btn-unhide-all");
     expect(await page.evaluate(() => window.ifcModel.hidden().length)).toBe(0);
+  });
+
+  await test.step("measure tool: two clicks report a distance, selection untouched", async () => {
+    const selBefore = await page.evaluate(() => window.ifcModel.selection().length);
+    const canvasRect = await page.evaluate(() => {
+      const r = document.querySelector("#viewport canvas").getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    });
+    const findPixel = (fxRange, fyRange) => page.evaluate(({ rect, fxRange, fyRange }) => {
+      for (let fx = fxRange[0]; fx <= fxRange[1]; fx += 0.05) {
+        for (let fy = fyRange[0]; fy <= fyRange[1]; fy += 0.05) {
+          const x = rect.left + rect.width * fx, y = rect.top + rect.height * fy;
+          if (window.ifcModel.viewer.pickPoint(x, y)) return { x, y };
+        }
+      }
+      return null;
+    }, { rect: canvasRect, fxRange, fyRange });
+
+    const p1 = await findPixel([0.3, 0.5], [0.3, 0.5]);
+    const p2 = await findPixel([0.5, 0.7], [0.5, 0.7]);
+    expect(p1).not.toBeNull();
+    expect(p2).not.toBeNull();
+
+    await page.click("#btn-measure");
+    await expect(page.locator("#btn-measure")).toHaveClass(/active/);
+    expect(await page.evaluate(() => window.ifcModel.state.mode)).toBe("measure");
+
+    await page.mouse.click(p1.x, p1.y);
+    await expect(page.locator("#measure-label")).toBeHidden(); // one point isn't a measurement yet
+    await page.mouse.click(p2.x, p2.y);
+    await expect(page.locator("#measure-label")).toBeVisible();
+    await expect(page.locator("#measure-label")).toContainText(/\d+\.\d{3} m/);
+
+    // clicking to measure must not have changed the element selection
+    expect(await page.evaluate(() => window.ifcModel.selection().length)).toBe(selBefore);
+
+    // Escape clears the measurement but stays in measure mode
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#measure-label")).toBeHidden();
+    expect(await page.evaluate(() => window.ifcModel.state.mode)).toBe("measure");
+
+    // toggling the button off returns to normal click-to-select mode
+    await page.click("#btn-measure");
+    await expect(page.locator("#btn-measure")).not.toHaveClass(/active/);
+    expect(await page.evaluate(() => window.ifcModel.state.mode)).toBe("select");
+  });
+
+  await test.step("clip planes: cull renderer, raycasting and marquee together", async () => {
+    const mid = await page.evaluate(() => {
+      const { min, max } = window.ifcModel.viewer.getClipRange("x");
+      return (min + max) / 2;
+    });
+
+    await page.click("#btn-clip-x");
+    await expect(page.locator("#btn-clip-x")).toHaveClass(/active/);
+    await expect(page.locator("#clip-slider-x")).toBeVisible();
+    expect(await page.evaluate(() => window.ifcModel.viewer.renderer.clippingPlanes.length)).toBe(1);
+
+    // range inputs reject Playwright's fill() unless the value lands exactly
+    // on a step boundary; set value + dispatch "input" directly instead
+    await page.locator("#clip-slider-x").evaluate((el, v) => {
+      el.value = String(v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, mid);
+
+    // every pickable point on screen must sit on the kept (>= mid) side
+    const raycastCheck = await page.evaluate((mid) => {
+      const v = window.ifcModel.viewer;
+      const rect = document.querySelector("#viewport canvas").getBoundingClientRect();
+      let checked = 0, violations = 0;
+      for (let fx = 0.1; fx <= 0.9; fx += 0.05) {
+        for (let fy = 0.1; fy <= 0.9; fy += 0.05) {
+          const p = v.pickPoint(rect.left + rect.width * fx, rect.top + rect.height * fy);
+          if (!p) continue;
+          checked++;
+          if (p.x < mid - 1e-6) violations++;
+        }
+      }
+      return { checked, violations };
+    }, mid);
+    expect(raycastCheck.checked).toBeGreaterThan(0);
+    expect(raycastCheck.violations).toBe(0);
+
+    // marquee-selecting the whole viewport must not pick elements that are
+    // fully on the clipped-away side (bbox entirely below mid)
+    const box = await page.locator("#viewport canvas").boundingBox();
+    await page.keyboard.down("Shift");
+    await page.mouse.move(box.x + 5, box.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 5, box.y + box.height - 5, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    const marqueeCheck = await page.evaluate((mid) => {
+      const v = window.ifcModel.viewer;
+      for (const id of window.ifcModel.selection()) {
+        if (v.meshes.get(id).geometry.boundingBox.max.x < mid) return false;
+      }
+      return true;
+    }, mid);
+    expect(marqueeCheck).toBe(true);
+    await page.evaluate(() => window.ifcModel.state.clearSelection());
+
+    // flip clips the other side instead
+    await page.click("#btn-clip-x-flip");
+    await expect(page.locator("#btn-clip-x-flip")).toHaveClass(/active/);
+    const flippedCheck = await page.evaluate((mid) => {
+      const v = window.ifcModel.viewer;
+      const rect = document.querySelector("#viewport canvas").getBoundingClientRect();
+      let checked = 0, violations = 0;
+      for (let fx = 0.1; fx <= 0.9; fx += 0.05) {
+        for (let fy = 0.1; fy <= 0.9; fy += 0.05) {
+          const p = v.pickPoint(rect.left + rect.width * fx, rect.top + rect.height * fy);
+          if (!p) continue;
+          checked++;
+          if (p.x > mid + 1e-6) violations++;
+        }
+      }
+      return { checked, violations };
+    }, mid);
+    expect(flippedCheck.checked).toBeGreaterThan(0);
+    expect(flippedCheck.violations).toBe(0);
+
+    // turning the axis off removes it from the renderer and unblocks raycasting
+    await page.click("#btn-clip-x");
+    await expect(page.locator("#btn-clip-x")).not.toHaveClass(/active/);
+    await expect(page.locator("#clip-slider-x")).toBeHidden();
+    expect(await page.evaluate(() => window.ifcModel.viewer.renderer.clippingPlanes.length)).toBe(0);
   });
 
   await test.step("click select and ctrl+click deselect", async () => {

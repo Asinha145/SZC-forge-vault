@@ -6,6 +6,9 @@
  *
  * The marquee listener runs in the capture phase so it can disable
  * OrbitControls before the controls' own pointerdown handler fires.
+ *
+ * Suspended while state.mode !== "select" (e.g. the measure tool is active),
+ * so a measuring click doesn't also change the selection.
  */
 const CLICK_TOLERANCE_PX = 5;
 
@@ -16,6 +19,7 @@ export function attachPicking(viewer, state, marqueeEl) {
 
   dom.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    if (state.mode !== "select") return; // e.g. measure tool owns clicks right now
     if (e.shiftKey) {
       marquee = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY, additive: e.ctrlKey };
       viewer.controls.enabled = false;

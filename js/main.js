@@ -9,8 +9,11 @@ import { buildExport, downloadExport } from "./ifc/exporter.js";
 import { AppState } from "./state.js";
 import { Viewer } from "./viewer/viewer.js";
 import { attachPicking } from "./viewer/picking.js";
+import { MeasureTool } from "./viewer/measureTool.js";
 import { FilterPanel } from "./ui/filterPanel.js";
 import { PropertiesPanel } from "./ui/propertiesPanel.js";
+import { CageStudio } from "./ui/cageStudio.js";
+import { ClipPanel } from "./ui/clipPanel.js";
 import { loadAllArmf } from "./storage.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,6 +23,9 @@ const viewer = new Viewer($("viewport"));
 new FilterPanel(state);
 new PropertiesPanel(state);
 attachPicking(viewer, state, $("marquee"));
+new CageStudio(state, viewer, (msg, opts) => showToast(msg, opts));
+new ClipPanel(state, viewer);
+const measureTool = new MeasureTool(viewer, state, (text, screen) => updateMeasureLabel(text, screen));
 
 // Debug/inspection handle (also used by the automated smoke test). Defined
 // once with live getters so it can never go stale across model reloads.
@@ -51,12 +57,15 @@ const MODEL_BUTTONS = [
   "btn-hide", "btn-hide-unselected", "btn-unhide-selected", "btn-unhide-all",
   "btn-view-top", "btn-view-bottom", "btn-view-left", "btn-view-right",
   "btn-view-front", "btn-view-back", "btn-view-iso", "btn-projection", "btn-export",
+  "btn-measure",
 ];
 
 // ---------- status bar ----------
 
 function updateStatus() {
-  $("status-file").textContent = state.filename ?? "No model loaded";
+  $("status-file").textContent = !state.hasModel ? "No model loaded"
+    : state.models.length === 1 ? state.filename
+    : `${state.filename} (+${state.models.length - 1} more)`;
   $("status-elements").textContent = state.hasModel ? `${state.elements.size} elements` : "";
   $("status-selected").textContent = state.selection.size ? `${state.selection.size} selected` : "";
   $("status-hidden").textContent = state.hidden.size ? `${state.hidden.size} hidden` : "";
@@ -71,7 +80,33 @@ state.addEventListener("visibility-changed", () => {
   updateStatus();
 });
 state.addEventListener("model-loaded", updateStatus);
-state.addEventListener("model-cleared", updateStatus);
+state.addEventListener("model-cleared", () => {
+  updateStatus();
+  if (measureTool.active) {
+    measureTool.setActive(false);
+    $("btn-measure").classList.remove("active");
+  }
+});
+
+// ---------- measure tool ----------
+
+function updateMeasureLabel(text, screen) {
+  const label = $("measure-label");
+  if (!text || !screen) { label.hidden = true; return; }
+  const wrapRect = $("viewport-wrap").getBoundingClientRect();
+  label.style.left = `${screen.x - wrapRect.left}px`;
+  label.style.top = `${screen.y - wrapRect.top}px`;
+  label.textContent = text;
+  label.hidden = false;
+}
+
+$("btn-measure").addEventListener("click", (e) => {
+  measureTool.setActive(!measureTool.active);
+  e.target.classList.toggle("active", measureTool.active);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && measureTool.active) measureTool.clear();
+});
 
 // ---------- loading ----------
 
@@ -81,41 +116,61 @@ const apiReady = initIfcApi().then((api) => { state.api = api; });
 // drops can't finish out of order or fight over shared state.
 let loadToken = 0;
 
-async function loadFile(file) {
+// Express-ID namespace per model, and the shared scene origin — both live for
+// the lifetime of a scene (reset on replace-load / clear).
+const ID_OFFSET_STEP = 10_000_000;
+const coordState = { offset: null };
+
+/** Loads one or more IFC files. add=false replaces the scene; add=true stacks
+    the new models into it (multiple levels of the same site line up because
+    every model shares one coordinate origin — see modelLoader.js). */
+async function loadFiles(files, { add = false } = {}) {
+  files = [...files];
+  if (!files.length) return;
   const token = ++loadToken;
   const loading = $("loading");
   loading.hidden = false;
-  $("loading-text").textContent = `Loading ${file.name}…`;
 
   let modelID = -1;
   try {
     await apiReady;
     const api = state.api;
-    const buffer = new Uint8Array(await file.arrayBuffer());
-    if (token !== loadToken) return; // superseded by a newer load
-
-    // Build everything for the new file BEFORE touching the current model,
-    // so a corrupt file leaves the loaded model fully intact.
-    modelID = openModel(api, buffer.slice()); // keep `buffer` pristine for export
-    const { meshes, bbox } = buildMeshes(api, modelID, viewer.materials);
-    const { elements, globalIdToExpress, filterIndex } =
-      buildPropertyIndex(api, modelID, [...meshes.keys()]);
-
-    if (token !== loadToken) { // superseded mid-parse — discard this model
-      api.CloseModel(modelID);
-      return;
+    if (!add && state.hasModel) {
+      state.clearModel();
+      viewer.clearModel();
+      coordState.offset = null;
+    }
+    for (const [i, file] of files.entries()) {
+      $("loading-text").textContent =
+        files.length > 1 ? `Loading ${file.name} (${i + 1}/${files.length})…` : `Loading ${file.name}…`;
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      if (token !== loadToken) return; // superseded by a newer load
+      const idOffset = state.models.length * ID_OFFSET_STEP;
+      modelID = openModel(api, buffer.slice()); // keep `buffer` pristine for export
+      const { meshes, bbox } = buildMeshes(api, modelID, viewer.materials, idOffset, coordState);
+      const { elements, globalIdToExpress, filterIndex } =
+        buildPropertyIndex(api, modelID, [...meshes.keys()], idOffset);
+      if (token !== loadToken) { // superseded mid-parse — discard this model
+        api.CloseModel(modelID);
+        return;
+      }
+      state.addModel({
+        modelID, filename: file.name, originalBuffer: buffer,
+        elements, globalIdToExpress, filterIndex,
+      });
+      viewer.addModel(meshes, bbox);
+      modelID = -1; // ownership transferred to state
     }
 
-    if (state.hasModel) state.clearModel(); // closes the previous modelID
-    state.setModel({
-      modelID, filename: file.name, originalBuffer: buffer,
-      elements, globalIdToExpress, filterIndex,
-    });
-    viewer.setModel(meshes, bbox); // disposes the previous scene meshes
-
     for (const id of MODEL_BUTTONS) $(id).disabled = false;
+    // SZC-ARMF export writes into ONE source file — multi-model scenes are view-only
+    const multi = state.models.length > 1;
+    $("btn-export").disabled = multi;
+    $("btn-export").title = multi
+      ? "Export works on a single loaded model — SZC-ARMF psets are written into one source IFC"
+      : "Export IFC with SZC-ARMF property sets";
     $("dropzone").classList.add("hidden");
-    console.log(`Loaded ${file.name}: ${elements.size} elements, ${filterIndex.size} property sets (window.ifcModel available)`);
+    console.log(`Loaded ${state.models.length} model(s): ${state.elements.size} elements, ${state.filterIndex.size} property sets (window.ifcModel available)`);
   } catch (err) {
     if (modelID !== -1) {
       try { state.api.CloseModel(modelID); } catch { /* already closed */ }
@@ -128,8 +183,12 @@ async function loadFile(file) {
 }
 
 $("file-input").addEventListener("change", (e) => {
-  if (e.target.files.length) loadFile(e.target.files[0]);
+  if (e.target.files.length) loadFiles(e.target.files);
   e.target.value = ""; // allow re-loading the same file
+});
+$("file-input-add").addEventListener("change", (e) => {
+  if (e.target.files.length) loadFiles(e.target.files, { add: state.hasModel });
+  e.target.value = "";
 });
 
 // Drag & drop — listen on the whole window so drops work after the initial
@@ -150,8 +209,9 @@ window.addEventListener("drop", (e) => {
   e.preventDefault();
   dropzone.classList.remove("dragover");
   if (state.hasModel) dropzone.classList.add("hidden");
-  const file = [...e.dataTransfer.files].find((f) => /\.ifc$/i.test(f.name));
-  if (file) loadFile(file);
+  const files = [...e.dataTransfer.files].filter((f) => /\.ifc$/i.test(f.name));
+  // Shift+drop stacks onto the current scene; a plain drop replaces it
+  if (files.length) loadFiles(files, { add: e.shiftKey && state.hasModel });
 });
 
 // ---------- toolbar ----------

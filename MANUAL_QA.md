@@ -32,6 +32,21 @@ Screenshots of the checked states are in `test/qa-screenshots/`
 - ✅ Unhide Selected — reveals hidden elements in the selection
 - ✅ Unhide All — everything visible again
 
+## Measure
+- ✅ Measure button toggles measure mode (button highlights); disabled until a model loads
+- ✅ Two clicks on the model place markers, draw a line and show a distance label (m, plus ΔX/ΔY/ΔZ)
+- ✅ While active, clicks measure instead of selecting — the 3D selection is untouched
+- ✅ Esc clears the current measurement without leaving measure mode
+- ✅ Toggling the button off exits measure mode and returns clicks to normal selection
+
+## Clip planes
+- ✅ Clip X / Y / Z toggles enable independently (all three can be active at once); disabled until a model loads
+- ✅ Slider sweeps the cut through the model's actual extent on that axis
+- ✅ Flip (⇄) clips the opposite half
+- ✅ Clicking/measuring never resolves to geometry that is clipped away (raycasting respects the same planes as rendering)
+- ✅ Marquee select ignores elements fully on the clipped-away side
+- ✅ Turning an axis off restores full geometry and unblocks picking on that side
+
 ## Properties
 - ✅ Right panel shows one tab per source pset (read-only) + Element tab
 - ✅ SZC-ARMF tab present on every element; row 1 Module fixed to "Part Type 2"

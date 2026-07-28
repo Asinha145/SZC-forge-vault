@@ -31,12 +31,14 @@ export class Viewer {
   #prevSelected = new Set();
   #prevHidden = new Set();
   #needsRender = true;
+  #clipPlaneObjs = { x: null, y: null, z: null }; // axis -> THREE.Plane | null
 
   constructor(container) {
     this.container = container;
     this.meshes = new Map(); // expressID -> THREE.Mesh
     this.modelCenter = new THREE.Vector3();
     this.modelRadius = 10;
+    this.clipPlanes = []; // active THREE.Plane[], also assigned to renderer.clippingPlanes
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1e2126);
@@ -108,11 +110,22 @@ export class Viewer {
 
   setModel(meshes, bbox) {
     this.clearModel();
-    this.meshes = meshes;
-    for (const mesh of meshes.values()) this.modelGroup.add(mesh);
-    bbox.getCenter(this.modelCenter);
-    this.modelRadius = Math.max(bbox.getSize(new THREE.Vector3()).length() / 2, 0.1);
-    this.setStandardView("iso");
+    this.addModel(meshes, bbox);
+  }
+
+  /** Merges another model's meshes into the scene, growing the fit sphere.
+      The camera refits only when the scene was empty (first model). */
+  addModel(meshes, bbox) {
+    const wasEmpty = this.meshes.size === 0;
+    for (const [id, mesh] of meshes) {
+      this.meshes.set(id, mesh);
+      this.modelGroup.add(mesh);
+    }
+    this.sceneBBox = wasEmpty ? bbox.clone() : this.sceneBBox.union(bbox);
+    this.sceneBBox.getCenter(this.modelCenter);
+    this.modelRadius = Math.max(this.sceneBBox.getSize(new THREE.Vector3()).length() / 2, 0.1);
+    if (wasEmpty) this.setStandardView("iso");
+    this.#needsRender = true;
   }
 
   clearModel() {
@@ -121,8 +134,12 @@ export class Viewer {
       mesh.geometry.dispose();
     }
     this.meshes = new Map();
+    this.sceneBBox = null;
     this.#prevSelected = new Set();
     this.#prevHidden = new Set();
+    this.#clipPlaneObjs = { x: null, y: null, z: null };
+    this.clipPlanes = [];
+    this.renderer.clippingPlanes = this.clipPlanes;
     this.#needsRender = true;
   }
 
@@ -226,10 +243,49 @@ export class Viewer {
     this.#needsRender = true;
   }
 
+  // ---------- clip planes ----------
+
+  /** World-space [min, max] extent of the loaded scene along one axis, for
+      sizing a clip slider. Falls back to a small fixed range if no model is
+      loaded (the UI disables the slider in that case anyway). */
+  getClipRange(axis) {
+    if (!this.sceneBBox) return { min: -10, max: 10 };
+    return { min: this.sceneBBox.min[axis], max: this.sceneBBox.max[axis] };
+  }
+
+  /**
+   * Axis-aligned section cut, Tekla-style. `position` is a world coordinate
+   * along `axis`; geometry on the negative side of the plane is clipped away
+   * (flip=true clips the other side instead). Global — applies to every
+   * material via renderer.clippingPlanes, no per-material wiring needed.
+   */
+  setClipPlane(axis, enabled, position, flip) {
+    if (!enabled) {
+      this.#clipPlaneObjs[axis] = null;
+    } else {
+      const normal = new THREE.Vector3(
+        axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, axis === "z" ? 1 : 0,
+      );
+      if (flip) normal.negate();
+      const point = new THREE.Vector3(
+        axis === "x" ? position : 0, axis === "y" ? position : 0, axis === "z" ? position : 0,
+      );
+      this.#clipPlaneObjs[axis] = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
+    }
+    this.clipPlanes = Object.values(this.#clipPlaneObjs).filter(Boolean);
+    this.renderer.clippingPlanes = this.clipPlanes;
+    this.#needsRender = true;
+  }
+
   // ---------- queries used by picking ----------
 
-  /** Raycast at client coords; returns expressID or null. Hidden meshes excluded. */
-  pick(clientX, clientY) {
+  /**
+   * Nearest visible, non-clipped hit at client coords, or null. Shared by
+   * pick() (element selection) and pickPoint() (measure tool) so both stay
+   * consistent with what's actually on screen once clip planes are active —
+   * three.js's Raycaster ignores renderer.clippingPlanes on its own.
+   */
+  #raycastVisible(clientX, clientY) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -240,10 +296,37 @@ export class Viewer {
     // visible hit (hits come back sorted by distance).
     const hits = this.raycaster.intersectObjects(this.modelGroup.children, false);
     for (const hit of hits) {
-      if (hit.object.visible) return hit.object.userData.expressID;
+      if (!hit.object.visible) continue;
+      if (this.clipPlanes.some((p) => p.distanceToPoint(hit.point) < 0)) continue;
+      return hit;
     }
     return null;
   }
+
+  /** Raycast at client coords; returns expressID or null. */
+  pick(clientX, clientY) {
+    return this.#raycastVisible(clientX, clientY)?.object.userData.expressID ?? null;
+  }
+
+  /** Raycast at client coords; returns the world-space surface point or null. */
+  pickPoint(clientX, clientY) {
+    return this.#raycastVisible(clientX, clientY)?.point ?? null;
+  }
+
+  /** Projects a world point to client (viewport) coordinates, for HTML overlays. */
+  worldToScreen(point) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = point.clone().project(this.camera);
+    return {
+      x: rect.left + ((ndc.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - ndc.y) / 2) * rect.height,
+      behind: ndc.z > 1 || ndc.z < -1,
+    };
+  }
+
+  /** Forces the next animation frame to render — for scene changes the viewer
+      itself doesn't know about (e.g. tools drawing into viewer.scene directly). */
+  requestRender() { this.#needsRender = true; }
 
   /**
    * Elements whose projected screen-space AABB intersects the marquee
@@ -251,6 +334,10 @@ export class Viewer {
    * perspective camera, bbox corners at or behind the near plane are
    * discarded (they would project to near-infinite screen coordinates); an
    * element is skipped entirely when all its corners are behind the camera.
+   * An element is also skipped if a single active clip plane puts every
+   * corner on its clipped-away side (the standard box-vs-plane cull test) —
+   * a conservative check, same spirit as the near-plane cull above, that
+   * keeps the marquee from picking geometry that isn't actually visible.
    */
   elementsInRect(x1, y1, x2, y2) {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -263,6 +350,7 @@ export class Viewer {
     const cullNear = !this.isOrthographic;
     const nearZ = -this.camera.near; // camera space looks down -Z
     const v = new THREE.Vector3(); // scratch, reused for every corner
+    const clipFail = this.clipPlanes.map(() => true); // scratch, reset per mesh
     const result = [];
 
     for (const mesh of this.meshes.values()) {
@@ -272,11 +360,16 @@ export class Viewer {
 
       let sMinX = Infinity, sMaxX = -Infinity, sMinY = Infinity, sMaxY = -Infinity;
       let usable = 0;
+      clipFail.fill(true);
 
       for (const x of [bb.min.x, bb.max.x]) {
         for (const y of [bb.min.y, bb.max.y]) {
           for (const z of [bb.min.z, bb.max.z]) {
-            v.set(x, y, z).applyMatrix4(viewMatrix); // world -> camera space
+            v.set(x, y, z); // world-space corner
+            for (let i = 0; i < this.clipPlanes.length; i++) {
+              if (this.clipPlanes[i].distanceToPoint(v) >= 0) clipFail[i] = false;
+            }
+            v.applyMatrix4(viewMatrix); // world -> camera space
             if (cullNear && v.z >= nearZ) continue;  // at/behind the near plane
             v.applyMatrix4(projMatrix);              // camera -> NDC (divides by w)
             const sx = rect.left + ((v.x + 1) / 2) * rect.width;
@@ -288,6 +381,7 @@ export class Viewer {
         }
       }
       if (!usable) continue;
+      if (clipFail.some(Boolean)) continue; // fully outside at least one clip plane
 
       const intersects = sMaxX >= minX && sMinX <= maxX && sMaxY >= minY && sMinY <= maxY;
       if (intersects) result.push(mesh.userData.expressID);

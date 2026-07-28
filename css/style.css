@@ -84,7 +84,13 @@ body { display: flex; flex-direction: column; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn-primary { background: var(--accent-dim); border-color: var(--accent); }
 .btn-primary:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.btn.active { background: var(--accent-dim); border-color: var(--accent); color: #fff; }
+.btn-icon { padding: 5px 7px; }
 label.btn { display: inline-block; }
+
+.tb-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; margin-right: 2px; }
+.clip-axis { display: flex; align-items: center; gap: 4px; }
+.clip-axis input[type="range"] { width: 90px; accent-color: var(--accent); }
 
 /* ---------- layout ---------- */
 #layout { flex: 1 1 auto; display: flex; min-height: 0; }
@@ -183,6 +189,20 @@ select {
   background: rgba(47, 142, 247, 0.15);
   pointer-events: none;
   z-index: 5;
+}
+
+#measure-label {
+  position: absolute;
+  transform: translate(-50%, -130%);
+  background: var(--bg-panel-2);
+  color: var(--text);
+  border: 1px solid #ffb703;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
 }
 
 #loading {
@@ -300,3 +320,21 @@ table.props td.prop-name { color: var(--text-dim); width: 45%; }
   font-size: 12px;
 }
 #statusbar span:empty { display: none; }
+
+/* ---------- Cage Studio (overlay legend) ---------- */
+#cage-legend { margin-top: 12px; border-top: 1px solid #3a3f46; padding-top: 8px; }
+#cage-selection-info {
+  font-size: 11px; color: #cdd3da; background: #23272d; border-radius: 4px;
+  padding: 6px; white-space: pre-wrap; word-break: break-all; min-height: 0; margin: 6px 0;
+}
+#cage-selection-info:empty { display: none; }
+#cage-legend-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 40vh; }
+#cage-legend-list li {
+  display: flex; align-items: center; gap: 6px; padding: 3px 4px;
+  font-size: 12px; cursor: pointer; border-radius: 4px;
+}
+#cage-legend-list li:hover { background: #2c3138; }
+.cage-swatch { width: 12px; height: 12px; border-radius: 3px; flex: 0 0 auto; }
+.cage-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cage-count { color: #8b939d; }
+#tb-cage select.btn { padding-right: 4px; }
