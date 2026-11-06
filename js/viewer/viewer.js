@@ -384,8 +384,79 @@ export class Viewer {
       if (clipFail.some(Boolean)) continue; // fully outside at least one clip plane
 
       const intersects = sMaxX >= minX && sMinX <= maxX && sMaxY >= minY && sMinY <= maxY;
-      if (intersects) result.push(mesh.userData.expressID);
+      if (!intersects) continue;
+      // The screen AABB of a world AABB is only tight when the element is
+      // axis-aligned to the view (plan/elevation). In an oblique 3D view a
+      // long bar projects to a slanted line whose screen AABB is a large,
+      // mostly empty rectangle — so confirm against the real triangles.
+      const r = { left: rect.left, top: rect.top, w: rect.width, h: rect.height };
+      if (this.#meshTouchesRect(mesh, r, minX, maxX, minY, maxY, viewMatrix, projMatrix, cullNear, nearZ)) {
+        result.push(mesh.userData.expressID);
+      }
     }
     return result;
   }
+
+  /**
+   * Narrow phase for elementsInRect: true if any projected triangle of the
+   * mesh overlaps the marquee (2D separating-axis test). Triangles with a
+   * vertex at/behind the near plane are skipped, as are triangles whose
+   * three vertices are all clipped away by the same clip plane.
+   */
+  #meshTouchesRect(mesh, r, minX, maxX, minY, maxY, viewMatrix, projMatrix, cullNear, nearZ) {
+    const pos = mesh.geometry.attributes.position;
+    const index = mesh.geometry.index;
+    const n = pos.count;
+    const sx = new Float32Array(n), sy = new Float32Array(n);
+    const usable = new Uint8Array(n);
+    const planes = this.clipPlanes;
+    const clipMask = new Uint8Array(n); // bit i set = vertex clipped by plane i
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i); // geometry is baked in world coordinates
+      for (let p = 0; p < planes.length; p++) {
+        if (planes[p].distanceToPoint(v) < 0) clipMask[i] |= 1 << p;
+      }
+      v.applyMatrix4(viewMatrix);
+      if (cullNear && v.z >= nearZ) continue;
+      v.applyMatrix4(projMatrix);
+      sx[i] = r.left + ((v.x + 1) / 2) * r.w;
+      sy[i] = r.top + ((1 - v.y) / 2) * r.h;
+      usable[i] = 1;
+      if (!clipMask[i] && sx[i] >= minX && sx[i] <= maxX && sy[i] >= minY && sy[i] <= maxY) return true;
+    }
+
+    const triCount = index ? index.count / 3 : n / 3;
+    for (let t = 0; t < triCount; t++) {
+      const a = index ? index.getX(t * 3) : t * 3;
+      const b = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+      const c = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+      if (!usable[a] || !usable[b] || !usable[c]) continue;
+      if (clipMask[a] & clipMask[b] & clipMask[c]) continue;
+      if (triOverlapsRect(sx[a], sy[a], sx[b], sy[b], sx[c], sy[c], minX, maxX, minY, maxY)) return true;
+    }
+    return false;
+  }
+}
+
+/** 2D separating-axis test: does triangle (a,b,c) overlap the axis-aligned rect? */
+function triOverlapsRect(ax, ay, bx, by, cx, cy, minX, maxX, minY, maxY) {
+  if (Math.max(ax, bx, cx) < minX || Math.min(ax, bx, cx) > maxX) return false;
+  if (Math.max(ay, by, cy) < minY || Math.min(ay, by, cy) > maxY) return false;
+  const tri = [ax, ay, bx, by, cx, cy];
+  for (let e = 0; e < 3; e++) {
+    const x0 = tri[e * 2], y0 = tri[e * 2 + 1];
+    const x1 = tri[((e + 1) % 3) * 2], y1 = tri[((e + 1) % 3) * 2 + 1];
+    const nx = y0 - y1, ny = x1 - x0; // edge normal
+    let tMin = Infinity, tMax = -Infinity;
+    for (let k = 0; k < 3; k++) {
+      const d = tri[k * 2] * nx + tri[k * 2 + 1] * ny;
+      tMin = Math.min(tMin, d); tMax = Math.max(tMax, d);
+    }
+    const r0 = minX * nx + minY * ny, r1 = maxX * nx + minY * ny;
+    const r2 = minX * nx + maxY * ny, r3 = maxX * nx + maxY * ny;
+    if (Math.max(r0, r1, r2, r3) < tMin || Math.min(r0, r1, r2, r3) > tMax) return false;
+  }
+  return true;
 }
