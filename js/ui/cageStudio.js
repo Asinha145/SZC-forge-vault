@@ -122,14 +122,9 @@ export class CageStudio {
       : `Portfolio overlay: ${n} bars loaded so far`;
   }
 
-  // Files without an HPC building code (e.g. the per-assembly 304854 splits,
-  // "1HP_B08VB-2_L07_01.ifc") fall back to their own file stem, so their
-  // overlay is overlay/portfolio/overlay_<stem>.json (v1_proposed_ual_304854.py).
   #tokenFromFilename(filename) {
     const m = FILENAME_TOKEN_RE.exec(filename);
-    if (m) return m[1].toUpperCase();
-    const stem = filename.replace(/^.*[\\/]/, "").replace(/\.ifc$/i, "");
-    return stem || null;
+    return m ? m[1].toUpperCase() : null;
   }
 
   /** Fetches overlay/portfolio/overlay_<TOKEN>.json for any newly-loaded
@@ -147,7 +142,7 @@ export class CageStudio {
     await Promise.all([...tokens].map(async (token) => {
       this.#portfolioTokensLoaded.add(token);
       try {
-        const r = await fetch(`overlay/portfolio/overlay_${encodeURIComponent(token)}.json`);
+        const r = await fetch(`overlay/portfolio/overlay_${token}.json`);
         if (!r.ok) return;
         const data = await r.json();
         if (!data || !data.bars) return;
