@@ -31,8 +31,10 @@ files to the current scene (e.g. the next lift's model); **Shift+drop** also
 appends, a plain drop replaces. Models of the same site stay correctly
 aligned: every model loads in raw world coordinates and shares one scene
 origin (captured from the first model), instead of each being re-centred on
-its own origin. Express IDs are namespaced per model (offset 10M), so
-selection, filtering and the property panels work across models. SZC-ARMF
+its own origin. Express IDs are namespaced per model (each model is offset
+past the previous model's highest express ID — a fixed 10M step collided on
+split IFCs that keep their parent model's IDs), so selection, filtering and
+the property panels work across models. SZC-ARMF
 **export stays single-model** and is disabled while more than one model is
 loaded. Note: this rework also fixed a latent axis bug — web-ifc streams
 geometry Y-up (three.js convention), which the viewer previously displayed
@@ -95,6 +97,28 @@ entities are untouched — the export re-opens the pristine original bytes,
 so repeated exports never duplicate psets and the source structure is
 preserved exactly (new lines are appended after the existing maximum
 express ID).
+
+**Data Link (Excel ↔ model, BIMSens-style):** the **Data Link** toolbar
+button opens a bottom grid. **Load Excel/CSV…** (replace) or **+ Add**
+(append) one or more `.xlsx`/`.csv` files; rows of all files share one grid,
+columns merged by header name. **Link** pairs a column with a model property
+(default `GlobalId` ↔ the IFC GlobalId; any pset › property works) — exact,
+whitespace-trimmed and case-sensitive, across every loaded model; the status
+line reports matched / unmatched / blank / duplicate keys instead of hiding
+them. **3D → Grid** shows (and selects) the rows of the elements picked in
+3D; **Grid → 3D** selects the elements of clicked rows (Ctrl / Shift work).
+Edit by double-clicking a cell (one row), Ctrl+double-click or **Apply to
+selected** (every selected row, one column). The link column is read-only.
+**Export Excel** downloads each source file as `<name>_edited.xlsx`: the
+original workbook with only the edited cells rewritten, plus a `Changes`
+sheet (Excel row, link key, column, old, new). Excel only — the IFC is never
+modified. Edits are held in memory until exported (closing the page warns).
+Limits: very large sheets (≈ 3M+ cells, worksheet XML > ~0.5 GB) can't be
+parsed by browser JavaScript and are refused with a message; cell styles are
+not preserved (values, formulas and number formats are).
+
+**Resizable panels:** drag the edge of the left, right or Data Link panel;
+double-click an edge to reset. Sizes are remembered per browser.
 
 **Cage Studio (overlay mode):** when `overlay/viewer_overlay.json` exists (the
 folder is gitignored — project data never goes to the public repo), a

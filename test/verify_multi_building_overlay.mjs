@@ -60,9 +60,9 @@ try {
   // not just the first one loaded)
   const perModelSample = await page.evaluate(() => {
     const out = [];
-    const ID_OFFSET_STEP = 10_000_000;
-    for (let i = 0; i < window.ifcModel.state.models.length; i++) {
-      const lo = i * ID_OFFSET_STEP, hi = (i + 1) * ID_OFFSET_STEP;
+    const models = window.ifcModel.state.models; // each records its real idOffset
+    for (let i = 0; i < models.length; i++) {
+      const lo = models[i].idOffset, hi = models[i + 1]?.idOffset ?? Infinity;
       for (const eid of window.ifcModel.elements.keys()) {
         if (eid >= lo && eid < hi) { out.push(eid); break; }
       }

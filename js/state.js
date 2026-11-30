@@ -13,7 +13,7 @@ export class AppState extends EventTarget {
     super();
     this.mode = "select";     // "select" | "measure" — gates viewport click handling
     this.api = null;          // web-ifc IfcAPI instance
-    this.models = [];         // [{ modelID, filename, originalBuffer }] in load order
+    this.models = [];         // [{ modelID, filename, originalBuffer, idOffset }] in load order
     this.modelID = -1;        // first model's ID (single-model consumers: export)
     this.filename = null;     // FIRST model's file name (persistence + export key)
     this.originalBuffer = null; // pristine Uint8Array of the FIRST loaded file
@@ -54,8 +54,8 @@ export class AppState extends EventTarget {
   }
 
   /** Appends one loaded model; index maps arrive pre-offset and are merged. */
-  addModel({ modelID, filename, originalBuffer, elements, globalIdToExpress, filterIndex }) {
-    this.models.push({ modelID, filename, originalBuffer });
+  addModel({ modelID, filename, originalBuffer, idOffset = 0, elements, globalIdToExpress, filterIndex }) {
+    this.models.push({ modelID, filename, originalBuffer, idOffset });
     if (this.models.length === 1) {
       this.modelID = modelID;
       this.filename = filename;

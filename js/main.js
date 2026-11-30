@@ -14,6 +14,8 @@ import { FilterPanel } from "./ui/filterPanel.js";
 import { PropertiesPanel } from "./ui/propertiesPanel.js";
 import { CageStudio } from "./ui/cageStudio.js";
 import { ClipPanel } from "./ui/clipPanel.js";
+import { DataLinkPanel } from "./ui/dataLink.js";
+import { makePanelsResizable } from "./ui/panelResize.js";
 import { loadAllArmf } from "./storage.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,6 +34,7 @@ const measureTool = new MeasureTool(viewer, state, (text, screen) => updateMeasu
 window.ifcModel = {
   state,
   viewer,
+  dataLink: new DataLinkPanel(state, (msg, opts) => showToast(msg, opts)),
   get api() { return state.api; },
   get modelID() { return state.modelID; },
   get filename() { return state.filename; },
@@ -41,6 +44,8 @@ window.ifcModel = {
   selection: () => [...state.selection],
   hidden: () => [...state.hidden],
 };
+
+makePanelsResizable(); // after DataLinkPanel has created #dl-panel
 
 // Non-blocking success/notice feedback (auto-dismisses; aria-live announces it).
 let toastTimer = null;
@@ -118,7 +123,10 @@ let loadToken = 0;
 
 // Express-ID namespace per model, and the shared scene origin — both live for
 // the lifetime of a scene (reset on replace-load / clear).
-const ID_OFFSET_STEP = 10_000_000;
+// Each model's offset starts past the previous model's REAL max express ID — a
+// fixed 10M step collided on split files that keep the parent model's IDs
+// (e.g. per-assembly IFCs cut from a 23M-line model: ids up to 15.2M).
+let nextIdOffset = 0;
 const coordState = { offset: null };
 
 /** Loads one or more IFC files. add=false replaces the scene; add=true stacks
@@ -135,6 +143,7 @@ async function loadFiles(files, { add = false } = {}) {
   try {
     await apiReady;
     const api = state.api;
+    if (!add) nextIdOffset = 0; // also after a failed/superseded first load
     if (!add && state.hasModel) {
       state.clearModel();
       viewer.clearModel();
@@ -145,8 +154,9 @@ async function loadFiles(files, { add = false } = {}) {
         files.length > 1 ? `Loading ${file.name} (${i + 1}/${files.length})…` : `Loading ${file.name}…`;
       const buffer = new Uint8Array(await file.arrayBuffer());
       if (token !== loadToken) return; // superseded by a newer load
-      const idOffset = state.models.length * ID_OFFSET_STEP;
       modelID = openModel(api, buffer.slice()); // keep `buffer` pristine for export
+      const idOffset = nextIdOffset;
+      nextIdOffset = idOffset + api.GetMaxExpressID(modelID) + 1;
       const { meshes, bbox } = buildMeshes(api, modelID, viewer.materials, idOffset, coordState);
       const { elements, globalIdToExpress, filterIndex } =
         buildPropertyIndex(api, modelID, [...meshes.keys()], idOffset);
@@ -155,7 +165,7 @@ async function loadFiles(files, { add = false } = {}) {
         return;
       }
       state.addModel({
-        modelID, filename: file.name, originalBuffer: buffer,
+        modelID, filename: file.name, originalBuffer: buffer, idOffset,
         elements, globalIdToExpress, filterIndex,
       });
       viewer.addModel(meshes, bbox);
