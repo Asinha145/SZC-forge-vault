@@ -109,6 +109,14 @@ them. **3D → Grid** shows (and selects) the rows of the elements picked in
 3D; **Grid → 3D** selects the elements of clicked rows (Ctrl / Shift work).
 Edit by double-clicking a cell (one row), Ctrl+double-click or **Apply to
 selected** (every selected row, one column). The link column is read-only.
+Every column header has an Excel-style **▾**: Sort A→Z / Z→A (numbers
+numerically, blanks last) and a searchable value checklist with counts
+(only values left by the other columns' filters are offered); filters stack
+on top of the 3D → Grid rows, **Clear filters** resets them. As in Excel, a
+bulk edit only changes selected rows that are *shown* — rows hidden by a
+filter are skipped and reported. **Select all shown** (or Ctrl+A in the grid)
+selects the filtered rows. **+ Column** adds an empty, editable column; on
+export it becomes a real header after each file's last column.
 **Export Excel** downloads each source file as `<name>_edited.xlsx`: the
 original workbook with only the edited cells rewritten, plus a `Changes`
 sheet (Excel row, link key, column, old, new). Excel only — the IFC is never
